@@ -1,0 +1,36 @@
+{
+  "name": "bndy-dataconsolidation",
+  "version": "1.0.0",
+  "description": "Tool to analyze and consolidate Firebase/Firestore and NEON database into AWS",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "analyze": "tsx src/analyze.ts",
+    "analyze:firestore": "tsx src/analyzers/firestore-analyzer.ts",
+    "analyze:neon": "tsx src/analyzers/neon-analyzer.ts",
+    "migrate": "tsx src/migrate.ts",
+    "build": "tsc",
+    "start": "node dist/index.js"
+  },
+  "keywords": ["database", "migration", "firestore", "neon", "aws"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.0.0",
+    "@aws-sdk/client-rds-data": "^3.0.0",
+    "@neondatabase/serverless": "^0.9.0",
+    "firebase-admin": "^12.0.0",
+    "pg": "^8.11.3",
+    "dotenv": "^16.3.1",
+    "chalk": "^4.1.2",
+    "inquirer": "^8.2.6",
+    "ora": "^5.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/pg": "^8.10.0",
+    "@types/inquirer": "^9.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0"
+  }
+}

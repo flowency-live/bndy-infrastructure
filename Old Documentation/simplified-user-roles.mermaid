@@ -1,0 +1,67 @@
+flowchart TD
+    subgraph "User Personas"
+        PublicGigGoer[1. Public Gig Goer\nNo Account]
+        RegisteredGigGoer[2. Registered Gig Goer\nRole: user]
+        ABV[3. Artists, Bands, Venues\nRoles: artist/band/venue]
+    end
+    
+    subgraph "Applications"
+        BndyLive[bndy.live\nEvent Discovery]
+        BndyApp[my.bndy.co.uk\nManagement Platform]
+        BndyAuth[bndy.co.uk\nAuthentication Hub]
+    end
+    
+    subgraph "Key Features"
+        ViewEvents[View Public Events]
+        ViewProfiles[View ABV Profiles]
+        
+        FollowFavorite[Follow/Favorite\nNotifications]
+        
+        ManageProfile[Manage Public Profile]
+        ManageEvents[Manage Events\nCalendar]
+        ManageSetlists[Manage Setlists\nPlaybooks]
+        InviteMembers[Invite Team Members]
+    end
+    
+    subgraph "Special Processes"
+        ClaimProcess[4. Profile Claim Process]
+        InviteProcess[5. Team Invitation Process]
+    end
+    
+    %% Access paths for different users
+    PublicGigGoer --> ViewEvents
+    PublicGigGoer --> ViewProfiles
+    
+    RegisteredGigGoer --> ViewEvents
+    RegisteredGigGoer --> ViewProfiles
+    RegisteredGigGoer --> FollowFavorite
+    
+    ABV --> ManageProfile
+    ABV --> ManageEvents
+    ABV --> ManageSetlists
+    ABV --> InviteMembers
+    
+    %% Platform associations
+    ViewEvents & ViewProfiles & FollowFavorite --> BndyLive
+    ManageProfile & ManageEvents & ManageSetlists & InviteMembers --> BndyApp
+    
+    %% Claim and invite processes
+    ViewProfiles --> ClaimProcess
+    ClaimProcess --> BndyAuth
+    BndyAuth --> ABV
+    
+    ABV --> InviteProcess
+    InviteProcess --> BndyAuth
+    BndyAuth --> ABV
+    
+    %% Authentication paths
+    PublicGigGoer -.-> BndyAuth
+    BndyAuth -.-> RegisteredGigGoer
+    
+    style BndyLive fill:#f97316,color:white
+    style BndyApp fill:#06b6d4,color:white
+    style BndyAuth fill:#1e293b,color:white
+    
+    style PublicGigGoer fill:#94a3b8,color:white
+    style RegisteredGigGoer fill:#4ade80,color:white
+    style ABV fill:#a855f7,color:white
