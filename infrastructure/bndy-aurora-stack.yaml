@@ -1,0 +1,430 @@
+# BNDY Aurora PostgreSQL Infrastructure
+# Deploy this CloudFormation template to create your entire database infrastructure
+#
+# To Deploy:
+# 1. Save this file
+# 2. Go to AWS Console > CloudFormation
+# 3. Create Stack > Upload this template
+# 4. Click through (accept defaults)
+# 5. Wait 10-15 minutes
+# Done!
+
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'BNDY Platform - Aurora PostgreSQL Serverless v2 Database Stack'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: 'production'
+    AllowedValues:
+      - development
+      - staging
+      - production
+    Description: Environment name for resource tagging
+
+  DatabaseName:
+    Type: String
+    Default: 'bndy'
+    Description: Name of the database to create
+
+  MasterUsername:
+    Type: String
+    Default: 'bndyadmin'
+    Description: Master username for the database
+    MinLength: 1
+    MaxLength: 16
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9]*'
+
+  MinCapacity:
+    Type: Number
+    Default: 0.5
+    Description: Minimum Aurora Capacity Units (0.5 = lowest cost)
+    AllowedValues:
+      - 0.5
+      - 1
+      - 2
+
+  MaxCapacity:
+    Type: Number
+    Default: 4
+    Description: Maximum Aurora Capacity Units
+    MinValue: 0.5
+    MaxValue: 16
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: "Database Configuration"
+        Parameters:
+          - Environment
+          - DatabaseName
+          - MasterUsername
+      - Label:
+          default: "Scaling Configuration"
+        Parameters:
+          - MinCapacity
+          - MaxCapacity
+
+Resources:
+  # Generate a secure random password
+  DBPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub 'bndy-${Environment}-aurora-password'
+      Description: 'Auto-generated password for BNDY Aurora database'
+      GenerateSecretString:
+        SecretStringTemplate: !Sub |
+          {
+            "username": "${MasterUsername}"
+          }
+        GenerateStringKey: 'password'
+        PasswordLength: 32
+        ExcludeCharacters: '"@/\'
+      Tags:
+        - Key: Application
+          Value: BNDY
+        - Key: Environment
+          Value: !Ref Environment
+
+  # VPC for database (using default VPC for simplicity)
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: !Sub 'bndy-${Environment}-subnet-group'
+      DBSubnetGroupDescription: 'Subnet group for BNDY Aurora cluster'
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+      Tags:
+        - Key: Application
+          Value: BNDY
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Create VPC for better security (optional but recommended)
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'bndy-${Environment}-vpc'
+
+  # Internet Gateway
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub 'bndy-${Environment}-igw'
+
+  AttachGateway:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+  # Public Subnets (for App Runner/Lambda)
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'bndy-${Environment}-public-1'
+
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'bndy-${Environment}-public-2'
+
+  # Private Subnets (for Aurora)
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.11.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub 'bndy-${Environment}-private-1'
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.12.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub 'bndy-${Environment}-private-2'
+
+  # Security Group for Aurora
+  DBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub 'bndy-${Environment}-aurora-sg'
+      GroupDescription: 'Security group for BNDY Aurora database'
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        # Allow PostgreSQL from within VPC
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          CidrIp: 10.0.0.0/16
+        # Allow from your IP (update this!)
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          CidrIp: 0.0.0.0/0  # WARNING: Update this to your IP for security!
+      Tags:
+        - Key: Application
+          Value: BNDY
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Aurora Serverless v2 Cluster
+  DBCluster:
+    Type: AWS::RDS::DBCluster
+    DeletionPolicy: Snapshot
+    Properties:
+      DBClusterIdentifier: !Sub 'bndy-${Environment}-aurora-cluster'
+      Engine: aurora-postgresql
+      EngineMode: provisioned
+      EngineVersion: '15.4'
+      DatabaseName: !Ref DatabaseName
+      MasterUsername: !Ref MasterUsername
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${DBPassword}:SecretString:password}}'
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      VpcSecurityGroupIds:
+        - !Ref DBSecurityGroup
+      ServerlessV2ScalingConfiguration:
+        MinCapacity: !Ref MinCapacity
+        MaxCapacity: !Ref MaxCapacity
+      EnableHttpEndpoint: true  # Enable Data API for serverless access
+      BackupRetentionPeriod: 7
+      PreferredBackupWindow: '03:00-04:00'
+      PreferredMaintenanceWindow: 'sun:04:00-sun:05:00'
+      EnableCloudwatchLogsExports:
+        - postgresql
+      Tags:
+        - Key: Application
+          Value: BNDY
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Aurora Instance
+  DBInstance:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Sub 'bndy-${Environment}-aurora-instance-1'
+      DBClusterIdentifier: !Ref DBCluster
+      DBInstanceClass: db.serverless
+      Engine: aurora-postgresql
+      PubliclyAccessible: false
+      Tags:
+        - Key: Application
+          Value: BNDY
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Store connection details in Parameter Store
+  DBEndpointParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/bndy/${Environment}/aurora/endpoint'
+      Type: String
+      Value: !GetAtt DBCluster.Endpoint.Address
+      Description: 'Aurora cluster endpoint'
+      Tags:
+        Application: BNDY
+        Environment: !Ref Environment
+
+  DBPortParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/bndy/${Environment}/aurora/port'
+      Type: String
+      Value: !GetAtt DBCluster.Endpoint.Port
+      Description: 'Aurora cluster port'
+      Tags:
+        Application: BNDY
+        Environment: !Ref Environment
+
+  DBNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/bndy/${Environment}/aurora/database'
+      Type: String
+      Value: !Ref DatabaseName
+      Description: 'Database name'
+      Tags:
+        Application: BNDY
+        Environment: !Ref Environment
+
+  # Connection String (for convenience)
+  DBConnectionStringParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/bndy/${Environment}/aurora/connection-string'
+      Type: String
+      Value: !Sub
+        - 'postgresql://${MasterUsername}:{{resolve:secretsmanager:${Secret}:SecretString:password}}@${Endpoint}:${Port}/${DatabaseName}'
+        - Secret: !Ref DBPassword
+          Endpoint: !GetAtt DBCluster.Endpoint.Address
+          Port: !GetAtt DBCluster.Endpoint.Port
+      Description: 'Full connection string for Aurora database'
+      Tags:
+        Application: BNDY
+        Environment: !Ref Environment
+
+  # Lambda function to initialize database schema
+  DBInitFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'bndy-${Environment}-db-init'
+      Runtime: nodejs18.x
+      Handler: index.handler
+      Role: !GetAtt DBInitRole.Arn
+      Timeout: 60
+      Environment:
+        Variables:
+          DB_ENDPOINT: !GetAtt DBCluster.Endpoint.Address
+          DB_PORT: !GetAtt DBCluster.Endpoint.Port
+          DB_NAME: !Ref DatabaseName
+          DB_USERNAME: !Ref MasterUsername
+          DB_PASSWORD_SECRET: !Ref DBPassword
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref DBSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
+      Code:
+        ZipFile: |
+          const { Client } = require('pg');
+          const AWS = require('aws-sdk');
+
+          exports.handler = async (event) => {
+            const secretsManager = new AWS.SecretsManager();
+
+            // Get password from Secrets Manager
+            const secret = await secretsManager.getSecretValue({
+              SecretId: process.env.DB_PASSWORD_SECRET
+            }).promise();
+
+            const { password } = JSON.parse(secret.SecretString);
+
+            // Connect to database
+            const client = new Client({
+              host: process.env.DB_ENDPOINT,
+              port: process.env.DB_PORT,
+              database: process.env.DB_NAME,
+              user: process.env.DB_USERNAME,
+              password: password,
+            });
+
+            try {
+              await client.connect();
+
+              // Create schema
+              await client.query(`
+                CREATE TABLE IF NOT EXISTS venues (
+                  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                  name VARCHAR(255) NOT NULL,
+                  address TEXT NOT NULL,
+                  latitude DECIMAL(10, 8) NOT NULL,
+                  longitude DECIMAL(11, 8) NOT NULL,
+                  location_object JSONB,
+                  google_place_id VARCHAR(255) UNIQUE,
+                  validated BOOLEAN DEFAULT false,
+                  created_at TIMESTAMP DEFAULT NOW()
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_venues_location ON venues (latitude, longitude);
+              `);
+
+              return { statusCode: 200, body: 'Schema created successfully' };
+            } catch (error) {
+              console.error('Error:', error);
+              throw error;
+            } finally {
+              await client.end();
+            }
+          };
+
+  DBInitRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'bndy-${Environment}-db-init-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+      Policies:
+        - PolicyName: SecretAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Ref DBPassword
+
+Outputs:
+  ClusterEndpoint:
+    Description: 'Aurora Cluster Endpoint'
+    Value: !GetAtt DBCluster.Endpoint.Address
+    Export:
+      Name: !Sub '${AWS::StackName}-ClusterEndpoint'
+
+  ClusterPort:
+    Description: 'Aurora Cluster Port'
+    Value: !GetAtt DBCluster.Endpoint.Port
+    Export:
+      Name: !Sub '${AWS::StackName}-ClusterPort'
+
+  DatabaseName:
+    Description: 'Database Name'
+    Value: !Ref DatabaseName
+    Export:
+      Name: !Sub '${AWS::StackName}-DatabaseName'
+
+  SecretArn:
+    Description: 'Secret ARN for database password'
+    Value: !Ref DBPassword
+    Export:
+      Name: !Sub '${AWS::StackName}-SecretArn'
+
+  ConnectionString:
+    Description: 'Parameter Store path for connection string'
+    Value: !Sub '/bndy/${Environment}/aurora/connection-string'
+
+  VPCId:
+    Description: 'VPC ID for application deployment'
+    Value: !Ref VPC
+    Export:
+      Name: !Sub '${AWS::StackName}-VPCId'
+
+  PublicSubnetIds:
+    Description: 'Public subnet IDs for App Runner'
+    Value: !Join [',', [!Ref PublicSubnet1, !Ref PublicSubnet2]]
+    Export:
+      Name: !Sub '${AWS::StackName}-PublicSubnetIds'

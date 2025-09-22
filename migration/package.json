@@ -1,0 +1,28 @@
+{
+  "name": "bndy-data-migration",
+  "version": "1.0.0",
+  "description": "Data migration scripts for BNDY platform consolidation",
+  "main": "run-migration.js",
+  "scripts": {
+    "migrate": "node run-migration.js",
+    "export": "node 01-export-venues.js",
+    "schema": "node 03-init-schema.js",
+    "import": "node 02-import-venues.js",
+    "connection": "node get-db-connection.js"
+  },
+  "dependencies": {
+    "aws-sdk": "^2.1467.0",
+    "dotenv": "^17.2.2",
+    "firebase-admin": "^11.11.0",
+    "pg": "^8.11.3"
+  },
+  "keywords": [
+    "bndy",
+    "migration",
+    "firestore",
+    "postgresql",
+    "aws"
+  ],
+  "author": "BNDY Platform",
+  "license": "ISC"
+}

@@ -1,0 +1,121 @@
+# BNDY Aurora PostgreSQL Infrastructure - Minimal Version
+# Just the essential database infrastructure
+
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'BNDY Platform - Aurora PostgreSQL Minimal Infrastructure'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: 'production'
+    Description: Environment name for resource tagging
+
+  DatabaseName:
+    Type: String
+    Default: 'bndy'
+    Description: Name of the database to create
+
+  MasterUsername:
+    Type: String
+    Default: 'bndyadmin'
+    Description: Master username for the database
+
+Resources:
+  # Generate a secure random password with unique name
+  DBPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub 'bndy-${Environment}-aurora-password-v2'
+      Description: 'Auto-generated password for BNDY Aurora database'
+      GenerateSecretString:
+        SecretStringTemplate: !Sub |
+          {
+            "username": "${MasterUsername}"
+          }
+        GenerateStringKey: 'password'
+        PasswordLength: 32
+        ExcludeCharacters: '"@/\'
+
+  # Use default VPC to avoid networking issues
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: 'Subnet group for BNDY Aurora cluster'
+      SubnetIds:
+        - subnet-07818101d88142318
+        - subnet-059fdc56b201e2711
+      Tags:
+        - Key: Application
+          Value: BNDY
+
+  # Security Group for Aurora using default VPC
+  DBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: 'Security group for BNDY Aurora database'
+      VpcId: vpc-036ad2f44fe17ab6d
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          CidrIp: 0.0.0.0/0  # Open for now - can be restricted later
+
+  # Aurora Serverless v2 Cluster
+  DBCluster:
+    Type: AWS::RDS::DBCluster
+    Properties:
+      DBClusterIdentifier: !Sub 'bndy-${Environment}-cluster'
+      Engine: aurora-postgresql
+      EngineMode: provisioned
+      EngineVersion: '15.4'
+      DatabaseName: !Ref DatabaseName
+      MasterUsername: !Ref MasterUsername
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${DBPassword}:SecretString:password}}'
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      VpcSecurityGroupIds:
+        - !Ref DBSecurityGroup
+      ServerlessV2ScalingConfiguration:
+        MinCapacity: 0.5
+        MaxCapacity: 4
+      EnableHttpEndpoint: true
+      BackupRetentionPeriod: 7
+
+  # Aurora Instance
+  DBInstance:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Sub 'bndy-${Environment}-instance'
+      DBClusterIdentifier: !Ref DBCluster
+      DBInstanceClass: db.serverless
+      Engine: aurora-postgresql
+
+  # Store connection details
+  DBEndpointParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/bndy/${Environment}/aurora/endpoint'
+      Type: String
+      Value: !GetAtt DBCluster.Endpoint.Address
+
+  DBConnectionStringParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/bndy/${Environment}/aurora/connection-string'
+      Type: String
+      Value: !Sub
+        - 'postgresql://${MasterUsername}:{{resolve:secretsmanager:${Secret}:SecretString:password}}@${Endpoint}:5432/${DatabaseName}'
+        - Secret: !Ref DBPassword
+          Endpoint: !GetAtt DBCluster.Endpoint.Address
+
+Outputs:
+  ClusterEndpoint:
+    Description: 'Aurora Cluster Endpoint'
+    Value: !GetAtt DBCluster.Endpoint.Address
+
+  SecretArn:
+    Description: 'Secret ARN for database password'
+    Value: !Ref DBPassword
+
+  ConnectionStringParameter:
+    Description: 'Parameter Store path for connection string'
+    Value: !Sub '/bndy/${Environment}/aurora/connection-string'
